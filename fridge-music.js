@@ -4,7 +4,9 @@
  * Each song is a few step patterns (16 steps a bar) for synthesized instruments - bongos, congas, djembe and
  * jungle toms, shaker, clave, kalimba, marimba, bass, pad; a rock kit (snare, hats, crash) and synth bass, horn and
  * brass for darker songs; boom, crack, distorted lead, didgeridoo drone and gulls for industrial ones; harpsichord, guzheng,
- * koto, taiko, boop, FM bell, cyber pad, pulse arp and a fridge hum for the cyber-ambient ones - and a seed. A small Web Audio sequencer plays them
+ * koto, taiko, boop, FM bell, cyber pad, pulse arp and a fridge hum for the cyber-ambient ones; electric piano, piano,
+ * strings, vibraphone, pluck, supersaw, house stab, upright and Reese bass, ride, brush, rim, tambourine and a break snare
+ * for the city ones (a voice with `chord` plays a chord on each note) - and a seed. A small Web Audio sequencer plays them
  * with seeded variations and a fill every fourth bar; parts named smp_<id> play short samples (see 'samples' below) (song.mix sets a part's volume, song.echo sends parts to one shared tempo echo), so a song never repeats exactly. No audio files.
  *
  *   <script src="https://fridge.run/fridge-music.js" defer></script>        off until you turn it on (go.fridge.run)
@@ -15,7 +17,9 @@
  * speaker button (mute) with a vertical volume slider. Songs saved on the music page (go.fridge.run/music) join the
  * list on that site. Each site remembers its own choice in localStorage; nothing is sent anywhere.
  * window.FridgeMusic is the engine: { songs, instruments, start(song), stop(), setVolume(v), onStep(fn), onSong(fn), resolve,
- *   songById(id), setLevel(x), noteName(song, degree) }.
+ *   songById(id), setLevel(x), noteName(song, degree), genres, familyOf(song), shortTitle(song) }. Every song names a
+ *   `genre`; the genres fall into families (City, Electronic, Ambient, Hip-hop, Industrial & rock, Jungle & dub), which
+ *   are the sections of the player's song list.
  * Songs may span several bars (a part's pattern is 16 steps per bar; shorter patterns repeat), may name `layers`
  * (part -> the intensity it needs, 0..1.5, see setLevel) and `bpmRise` (extra BPM at full intensity), and may set
  * `bed: true` for a continuous drone, `player: false` to stay off the little player (music page only), and
@@ -244,6 +248,28 @@
     return x.filter(function (s) { return s && s.id && isSong(s) && !BUILT_IN.some(function (b) { return b.id === s.id; }); });
   }
   function allSongs() { return BUILT_IN.concat(extraSongs(), customSongs()); }
+  // ---- genres: each song names one (song.genre); genres fall into a few families, the sections of the player's list
+  // and of the music page. A genre not listed here lands in "Other"; songs made on the music page are "Yours".
+  var GENRES = [
+    {id: 'city', name: 'City', genres: ['City jazz', 'City ambient', 'City funk', 'Downtempo', 'Corporate tech']},
+    {id: 'electronic', name: 'Electronic', genres: ['Drum and bass', 'Liquid drum and bass', 'Big beat', 'Synth electronica', 'Progressive house', 'Bass house', 'Breakcore', 'Synth-pop']},
+    {id: 'ambient', name: 'Ambient', genres: ['Ambient', 'Dark ambient', 'Cyber ambient', 'Whale song']},
+    {id: 'hiphop', name: 'Hip-hop', genres: ['Hip-hop', 'Phonk', 'Emo trap']},
+    {id: 'heavy', name: 'Industrial & rock', genres: ['Industrial', 'Gothic rock']},
+    {id: 'world', name: 'Jungle & dub', genres: ['Jungle', 'Psychedelic dub', 'Game']}
+  ], OTHER = {id: 'other', name: 'Other', genres: []}, YOURS = {id: 'yours', name: 'Yours', genres: []};
+  function familyOf(s) {
+    if (s && /^custom-/.test(String(s.id))) return YOURS;
+    var g = String(s && s.genre || '').toLowerCase();
+    for (var i = 0; i < GENRES.length; i++) if (GENRES[i].genres.some(function (x) { return x.toLowerCase() === g; })) return GENRES[i];
+    return OTHER;
+  }
+  // "Control (Metro Station cover)" -> "Control": a bracket that only repeats the genre, the artist or "cover" goes
+  function shortTitle(s) {
+    var t = String(s && s.title || ''), m = /^(.*\S)\s*\(([^)]*)\)\s*$/.exec(t); if (!m) return t;
+    var inner = m[2].toLowerCase(), g = String(s.genre || '').toLowerCase(), a = String(s.artist || '').toLowerCase();
+    return (g && inner.indexOf(g) >= 0) || (a && a !== 'fridge.run' && inner.indexOf(a.replace(/\s*\(.*$/, '')) >= 0) || /\b(cover|sketch)\b/.test(inner) ? m[1] : t;
+  }
   function songById(id) {
     var all = allSongs(), hit = all.find(function (s) { return s.id === id; });
     if (hit) return hit;
@@ -566,6 +592,107 @@
       var x = ctx.createOscillator(), xg = ctx.createGain(); x.type = o[0]; x.frequency.value = freq * o[1]; xg.gain.value = o[2]; x.connect(xg); xg.connect(lp); x.start(t); x.stop(t + 0.32); });
     lp.connect(g); g.connect(out());
   }
+  // ---- city voices (2026-12-14): keys, strings, vibes, plucks, supersaws, stabs, an upright and a Reese bass, and a
+  // jazz / breaks kit - for the city-sim set (jazz, downtempo, 90s electronica, 2000s corporate tech, drum and bass).
+  // A held voice's level falls as it rings (ringLevel) and lets go in a fraction of a second when the note ends.
+  function ringLevel(peak, t, end, dec) { return Math.max(0.0002, peak * Math.pow(0.03, Math.min(1, (end - t) / dec))); }
+  // Electric piano: a tine piano made with FM - a sine carrier with a 1:1 modulator that starts deep and fades (the bark
+  // of a hard key), a quiet 14:1 tine ping on the attack, and a slow tremolo as it rings. Held.
+  function ePiano(t, freq, peak, len) {
+    var end = t + Math.max(0.1, len), dec = Math.min(3.5, 1.2 + 300 / freq), rel = end + 0.22;
+    var c = ctx.createOscillator(), m = ctx.createOscillator(), mg = ctx.createGain(), g = ctx.createGain();
+    c.frequency.value = freq; m.frequency.value = freq;
+    mg.gain.setValueAtTime(freq * 1.9, t); mg.gain.exponentialRampToValueAtTime(freq * 0.22, t + 0.35);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(ringLevel(peak, t, end, dec), end); g.gain.exponentialRampToValueAtTime(0.0001, rel);
+    var tr = ctx.createGain(), lfo = ctx.createOscillator(), lg = ctx.createGain(); tr.gain.value = 0.85; lfo.frequency.value = 4.8; lg.gain.value = 0.15;
+    lfo.connect(lg); lg.connect(tr.gain); m.connect(mg); mg.connect(c.frequency); c.connect(g); g.connect(tr); tr.connect(out());
+    [c, m, lfo].forEach(function (o) { o.start(t); o.stop(rel + 0.05); });
+    tone(t, freq * 14, peak * 0.05 * Math.min(1, 400 / freq), 0.05, 'sine');
+  }
+  // Piano: a struck string - a wave with the hammer's bright harmonics on three strings a hair apart, a low-pass that
+  // closes as the note rings (the highs die first) and a soft felt thump. Held: letting go damps it.
+  var pianoWave = null;
+  function piano(t, freq, peak, len) {
+    if (!pianoWave) { var re = new Float32Array(16), im = new Float32Array(16); for (var h = 1; h < 16; h++) im[h] = Math.pow(h, -1.35) * (h % 7 === 0 ? 0.3 : 1); pianoWave = ctx.createPeriodicWave(re, im); }
+    var end = t + Math.max(0.1, len), dec = Math.min(4.5, 1.5 + 500 / freq), rel = end + 0.15, top = Math.min(9000, freq * 9);
+    var lp = filt('lowpass', top, 0.4), g = ctx.createGain();
+    lp.frequency.setValueAtTime(top, t); lp.frequency.exponentialRampToValueAtTime(Math.max(380, freq * 2), t + dec * 0.6);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.003);
+    g.gain.exponentialRampToValueAtTime(ringLevel(peak, t, end, dec), end); g.gain.exponentialRampToValueAtTime(0.0001, rel);
+    [0.9993, 1, 1.0008].forEach(function (r) { var o = ctx.createOscillator(); o.setPeriodicWave(pianoWave); o.frequency.value = freq * r; o.connect(lp); o.start(t); o.stop(rel + 0.05); });
+    lp.connect(g); g.connect(out());
+    noise(t, 700, peak * 0.25, 0.025, 'lowpass');
+  }
+  // Strings: a section - two saws a few cents apart per note through a warm low-pass, bowed in and out slowly, with a
+  // vibrato that arrives late. Held.
+  function strings(t, freq, peak, len) {
+    var end = t + Math.max(0.2, len), att = Math.min(0.45, len * 0.5), lp = filt('lowpass', Math.min(5000, freq * 6), 0.5), g = ctx.createGain();
+    var vib = ctx.createOscillator(), vg = ctx.createGain(); vib.frequency.value = 5.2;
+    vg.gain.setValueAtTime(0, t); vg.gain.linearRampToValueAtTime(freq * 0.004, t + 0.9);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + att); g.gain.setValueAtTime(peak, Math.max(t + att, end - 0.02)); g.gain.linearRampToValueAtTime(0.0001, end + 0.5);
+    [0.997, 1.003].forEach(function (r) { var o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = freq * r; vg.connect(o.frequency); o.connect(lp); o.start(t); o.stop(end + 0.55); });
+    vib.connect(vg); vib.start(t); vib.stop(end + 0.55); lp.connect(g); g.connect(out());
+  }
+  // Vibraphone: a struck metal bar - a pure fundamental, its 4x overtone dying fast, a mallet tick and the motor's
+  // tremolo (a 5.5 Hz wobble in level). Rings long.
+  function vibes(t, freq, peak) {
+    var dec = Math.min(3, 1.2 + 400 / freq), g = ctx.createGain(), tr = ctx.createGain(), lfo = ctx.createOscillator(), lg = ctx.createGain(), o = ctx.createOscillator(), h = ctx.createOscillator(), hg = ctx.createGain();
+    tr.gain.value = 0.8; lfo.frequency.value = 5.5; lg.gain.value = 0.2; lfo.connect(lg); lg.connect(tr.gain);
+    o.frequency.value = freq; env(g, t, peak, 0.003, dec); o.connect(g); g.connect(tr);
+    h.frequency.value = freq * 4; env(hg, t, peak * 0.22, 0.002, 0.3); h.connect(hg); hg.connect(tr);
+    tr.connect(out()); o.start(t); o.stop(t + dec + 0.05); h.start(t); h.stop(t + 0.35); lfo.start(t); lfo.stop(t + dec + 0.05);
+    noise(t, 3000, peak * 0.06, 0.008, 'bandpass');
+  }
+  // Pluck: the bright, short synth pluck of 2000s tech and corporate trance - two saws and a square an octave up
+  // through a low-pass that snaps shut in under 200 ms. Melodic.
+  function pluckSynth(t, freq, peak) {
+    var lp = filt('lowpass', 400, 3), g = ctx.createGain();
+    lp.frequency.setValueAtTime(Math.min(12000, freq * 12), t); lp.frequency.exponentialRampToValueAtTime(Math.max(200, freq * 1.2), t + 0.18);
+    env(g, t, peak, 0.002, 0.32);
+    [['sawtooth', 1, 1], ['sawtooth', 1.007, 0.6], ['square', 2, 0.25]].forEach(function (o) {
+      var x = ctx.createOscillator(), xg = ctx.createGain(); x.type = o[0]; x.frequency.value = freq * o[1]; xg.gain.value = o[2]; x.connect(xg); xg.connect(lp); x.start(t); x.stop(t + 0.36); });
+    lp.connect(g); g.connect(out());
+  }
+  // Supersaw: five saws spread wide (the trance chord), a low-pass, quick in, full while held. Held.
+  function supersaw(t, freq, peak, len) {
+    var end = t + Math.max(0.1, len), lp = filt('lowpass', Math.min(7000, 2200 + freq * 3), 0.6), g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.012); g.gain.setValueAtTime(peak, Math.max(t + 0.013, end - 0.02)); g.gain.exponentialRampToValueAtTime(0.0001, end + 0.18);
+    [0.988, 0.995, 1, 1.005, 1.012].forEach(function (r) { var o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = freq * r; o.connect(lp); o.start(t); o.stop(end + 0.2); });
+    lp.connect(g); g.connect(out());
+  }
+  // Stab: the 90s house chord stab - a square, a sine octave and a saw, band-passed bright, gone in 200 ms. Melodic.
+  function stab(t, freq, peak) {
+    var bp = filt('bandpass', Math.min(4000, freq * 4), 0.7), g = ctx.createGain(); env(g, t, peak, 0.003, 0.2);
+    [['square', 1, 0.6], ['sine', 2, 0.5], ['sawtooth', 1.003, 0.4]].forEach(function (o) {
+      var x = ctx.createOscillator(), xg = ctx.createGain(); x.type = o[0]; x.frequency.value = freq * o[1]; xg.gain.value = o[2]; x.connect(xg); xg.connect(bp); x.start(t); x.stop(t + 0.25); });
+    bp.connect(g); g.connect(out());
+  }
+  // Upright bass: a plucked gut string - a triangle and a sine with a touch of octave, a woody low-pass that closes,
+  // a finger thump, a short ring (the walking bass of a jazz trio). Melodic.
+  function upright(t, freq, peak) {
+    var lp = filt('lowpass', 1600, 0.8), g = ctx.createGain();
+    lp.frequency.setValueAtTime(1600, t); lp.frequency.exponentialRampToValueAtTime(480, t + 0.25); env(g, t, peak, 0.006, 0.6);
+    [['triangle', 1, 1], ['sine', 1, 0.8], ['sine', 2, 0.16]].forEach(function (o) {
+      var x = ctx.createOscillator(), xg = ctx.createGain(); x.type = o[0]; x.frequency.value = freq * o[1]; xg.gain.value = o[2]; x.connect(xg); xg.connect(lp); x.start(t); x.stop(t + 0.68); });
+    lp.connect(g); g.connect(out()); noise(t, 260, peak * 0.2, 0.03, 'bandpass');
+  }
+  // Reese: the drum-and-bass bass - two saws detuned so they beat and phase, slightly driven, a clean sine sub under
+  // them, a low-pass that slowly opens and closes. Held.
+  function reese(t, freq, peak, len) {
+    var end = t + Math.max(0.1, len), lp = filt('lowpass', 480, 2), w = shaper(1.5), g = ctx.createGain(), sg = ctx.createGain(), lfo = ctx.createOscillator(), lg = ctx.createGain();
+    lfo.frequency.value = 0.35; lg.gain.value = 260; lfo.connect(lg); lg.connect(lp.frequency); sg.gain.value = 0.9;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.01); g.gain.setValueAtTime(peak, Math.max(t + 0.011, end - 0.02)); g.gain.exponentialRampToValueAtTime(0.0001, end + 0.08);
+    [1, 1.011].forEach(function (r) { var o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = freq * 2 * r; o.connect(lp); o.start(t); o.stop(end + 0.1); });
+    var sub = ctx.createOscillator(); sub.frequency.value = freq; sub.connect(sg); sg.connect(g); sub.start(t); sub.stop(end + 0.1);
+    lp.connect(w); w.connect(g); g.connect(out()); lfo.start(t); lfo.stop(end + 0.1);
+  }
+  // the jazz and breaks kit
+  function ride(t, peak) { noise(t, 6500, peak * 0.35, 0.7); tone(t, 4900, peak * 0.1, 0.25, 'sine', 1.47); }
+  function brush(t, peak) { noise(t, 2600, peak, 0.15, 'bandpass'); noise(t + 0.02, 6000, peak * 0.4, 0.12); }
+  function rim(t, peak) { tone(t, 1750, peak * 0.4, 0.035, 'triangle'); noise(t, 4200, peak * 0.5, 0.02, 'bandpass'); }
+  function tamb(t, peak) { noise(t, 9000, peak * 0.5, 0.1); noise(t + 0.022, 9500, peak * 0.3, 0.06); }
+  function breakSnare(t, peak) { drum(t, 245, 180, 0.07, peak * 0.85, 'triangle'); noise(t, 2400, peak, 0.12); noise(t, 6200, peak * 0.4, 0.05); }
   // Music box: a plucked steel tine - a pure fundamental, a quiet octave and a short, slightly inharmonic shimmer,
   // a tiny click, and a long ringing decay (the toy-box / celesta sound of gothic synth rock).
   function musicBox(t, freq, peak) {
@@ -733,7 +860,24 @@
     lm_bongo_lo: {label: 'Bongo low (Lucky Monkey)', play: function (t, v) { drum(t, 280, 190, 0.18, 0.31 * v, 'sine', [1500, 0.16 * v, 0.03]); }},
     lm_marimba: {label: 'Marimba (Lucky Monkey)', melodic: true, oct: 1, play: function (t, v, f) { tone(t, f * 2, 0.17 * v, 0.5, 'sine'); tone(t, f * 8, 0.045 * v, 0.09, 'sine'); }},
     lm_tom: {label: 'Low tom (Lucky Monkey)', play: function (t, v) { drum(t, 110, 50, 0.35, 0.42 * v, 'sine'); }},
-    lm_shaker: {label: 'Shaker (Lucky Monkey)', play: function (t, v) { noise(t, 6500, 0.07 * v, 0.05); }}
+    lm_shaker: {label: 'Shaker (Lucky Monkey)', play: function (t, v) { noise(t, 6500, 0.07 * v, 0.05); }},
+    // the city voices (2026-12-14). `chord`: the scale steps stacked on each note (0, 2, 4 = a triad; 6 adds the 7th)
+    epiano: {label: 'Electric piano', melodic: true, held: true, play: function (t, v, f, len) { ePiano(t, f, 0.24 * v, len); }},
+    epiano_chords: {label: 'Electric piano chords', melodic: true, held: true, chord: [0, 2, 4, 6], play: function (t, v, f, len) { ePiano(t, f, 0.12 * v, len); }},
+    piano: {label: 'Piano', melodic: true, held: true, play: function (t, v, f, len) { piano(t, f, 0.11 * v, len); }},
+    piano_chords: {label: 'Piano chords', melodic: true, held: true, chord: [0, 2, 4], play: function (t, v, f, len) { piano(t, f, 0.065 * v, len); }},
+    strings: {label: 'Strings', melodic: true, held: true, chord: [0, 2, 4], play: function (t, v, f, len) { strings(t, f, 0.028 * v, len); }},
+    vibes: {label: 'Vibraphone', melodic: true, oct: 1, play: function (t, v, f) { vibes(t, f * 2, 0.3 * v); }},
+    pluck: {label: 'Pluck synth', melodic: true, play: function (t, v, f) { pluckSynth(t, f, 0.26 * v); }},
+    supersaw: {label: 'Supersaw chords', melodic: true, held: true, chord: [0, 2, 4], play: function (t, v, f, len) { supersaw(t, f, 0.035 * v, len); }},
+    stab: {label: 'House stab', melodic: true, chord: [0, 2, 4], play: function (t, v, f) { stab(t, f, 0.26 * v); }},
+    upright: {label: 'Upright bass', melodic: true, oct: -1, play: function (t, v, f) { upright(t, f / 2, 0.42 * v); }},
+    reese: {label: 'Reese bass', melodic: true, held: true, oct: -2, play: function (t, v, f, len) { reese(t, f / 4, 0.2 * v, len); }},
+    ride: {label: 'Ride cymbal', play: function (t, v) { ride(t, 0.2 * v); }},
+    brush: {label: 'Brush snare', play: function (t, v) { brush(t, 0.3 * v); }},
+    rim: {label: 'Rim click', play: function (t, v) { rim(t, 0.5 * v); }},
+    tamb: {label: 'Tambourine', play: function (t, v) { tamb(t, 0.2 * v); }},
+    break_snare: {label: 'Break snare', play: function (t, v) { breakSnare(t, 0.36 * v); }}
   };
   // Cuica: the friction drum's "whoop", a pitch glide up then down (Lucky Monkey).
   function cuica(t, peak) {
@@ -877,7 +1021,13 @@
           var deg = +c + (!song.exact && rand() < 0.12 ? (rand() < 0.5 ? 1 : -1) : 0);   // a passing note now and then
           if (groove && grand() < groove.amt * 0.08) deg += grand() < 0.5 ? 2 : -1;        // a ghost-groove song wanders a little more
           var semis = song.shift ? (+song.shift[Math.floor(g / 16)] || 0) : 0;            // this bar's key change
-          ins.play(nextAt, (0.85 + rand() * 0.15) * mix, freqOf(keyOf(song, name), deg) * Math.pow(2, semis / 12), len);
+          var key = keyOf(song, name), sh = Math.pow(2, semis / 12), vel = (0.85 + rand() * 0.15) * mix;
+          if (ins.chord) {                                                                   // a chord on the note: close voicing,
+            var nsc = (SCALES[key.scale] || SCALES.minor).length;                            // tones above degree 10 fold down an octave
+            ins.chord.forEach(function (o) { var d = deg + o; while (o && d > 10) d -= nsc; ins.play(nextAt, vel, freqOf(key, d) * sh, len); });
+            return;
+          }
+          ins.play(nextAt, vel, freqOf(key, deg) * sh, len);
           return;
         }
         var v = c === 'x' || c === 'd' ? 1 : c === 'o' ? 0.55 : 0;
@@ -1129,7 +1279,7 @@
 
   var Engine = {
     get songs() { return allSongs(); }, builtIn: BUILT_IN, get instruments() { syncSamples(); return INSTRUMENTS; }, scales: SCALES, customKey: SONGS_KEY,
-    songById: songById, noteName: noteName, barsOf: barsOf, keyOf: keyOf, movementsOf: movementsOf, playable: playable, repeatOf: repeatOf,
+    songById: songById, noteName: noteName, genres: GENRES, familyOf: familyOf, shortTitle: shortTitle, barsOf: barsOf, keyOf: keyOf, movementsOf: movementsOf, playable: playable, repeatOf: repeatOf,
     get played() { return played; },
     get level() { return intensity; },
     setLevel: function (x) { intensity = Math.max(0, Math.min(1.5, +x || 0)); if (ctx) bedLevel(); },
@@ -1206,7 +1356,7 @@
   box.innerHTML =
     '<button type="button" class="fm-dot fm-play" aria-pressed="false" title="Music"><span class="fm-eq" aria-hidden="true"><i></i><i></i><i></i></span><span class="fm-sr">Play background music</span></button>' +
     '<span class="fm-more"><select class="fm-song" aria-label="Song"></select>' +
-    '<button type="button" class="fm-next" title="Next song" aria-label="Next song">⏭</button>' +
+    '<button type="button" class="fm-next" title="Next song in this genre" aria-label="Next song in this genre">⏭</button>' +
     '<span class="fm-spk"><button type="button" class="fm-mute" aria-pressed="false" title="Mute - hover for volume">🔉</button>' +
     '<span class="fm-volbox"><input type="range" class="fm-vol" min="0" max="100" step="5" aria-label="Volume" orient="vertical"></span></span></span>' +
     '<span class="fm-sr fm-live" role="status" aria-live="polite"></span>';
@@ -1214,8 +1364,17 @@
   var mute = box.querySelector('.fm-mute'), volIn = box.querySelector('.fm-vol'), live = box.querySelector('.fm-live');
   volIn.value = Math.round(state.vol * 100);
 
+  // the list in sections, one per genre family (City, Electronic, Ambient...), short titles; ⏭ stays in the section
+  function groups() {
+    var out = [], at = {};
+    playerSongs().forEach(function (s) { var f = familyOf(s); if (!at[f.id]) { at[f.id] = {f: f, songs: []}; out.push(at[f.id]); } at[f.id].songs.push(s); });
+    var order = GENRES.map(function (f) { return f.id; }).concat(['other', 'yours']);
+    return out.sort(function (a, b) { return order.indexOf(a.f.id) - order.indexOf(b.f.id); });
+  }
   function fillSongs() {
-    select.innerHTML = playerSongs().map(function (s) { return '<option value="' + s.id + '">' + String(s.title).replace(/[<&]/g, '') + '</option>'; }).join('');
+    var esc = function (x) { return String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); };
+    select.innerHTML = groups().map(function (g) { return '<optgroup label="' + esc(g.f.name) + '">' + g.songs.map(function (s) {
+      return '<option value="' + esc(s.id) + '" title="' + esc(s.title + (s.genre ? ' · ' + s.genre : '')) + '">' + esc(shortTitle(s)) + '</option>'; }).join('') + '</optgroup>'; }).join('');
     if (!playerSongs().some(function (s) { return s.id === state.track; })) state.track = BUILT_IN[0].id;
     select.value = state.track;
   }
@@ -1223,7 +1382,7 @@
     var on = Engine.playing, s = songById(state.track);
     box.classList.toggle('fm-on', on && !state.muted);
     play.setAttribute('aria-pressed', String(on || wanted));
-    play.title = (on ? 'Pause' : wanted ? 'Tap anywhere to start' : 'Play') + ' · ' + s.title + ' (' + s.mood + ')';
+    play.title = (on ? 'Pause' : wanted ? 'Tap anywhere to start' : 'Play') + ' · ' + shortTitle(s) + (s.genre ? ' · ' + s.genre : '');
     play.querySelector('.fm-sr').textContent = on ? 'Pause background music' : wanted ? 'Start background music' : 'Play background music';
     mute.setAttribute('aria-pressed', String(state.muted));
     mute.textContent = state.muted || state.vol === 0 ? '🔇' : '🔉';
@@ -1235,7 +1394,7 @@
   // waiting to resume after a page change (wanted, not yet audible): pressing play is the gesture that starts it
   play.addEventListener('click', function () { if (Engine.playing) stop(); else start(); });
   select.addEventListener('change', function () { state.track = select.value; save(); if (Engine.playing) start(); render(); });
-  next.addEventListener('click', function () { var all = playerSongs(), i = all.findIndex(function (s) { return s.id === state.track; }); state.track = all[(i + 1) % all.length].id; select.value = state.track; save(); if (Engine.playing || wanted) start(); render(); });
+  next.addEventListener('click', function () { var cur = songById(state.track), f = familyOf(cur), all = playerSongs().filter(function (s) { return familyOf(s) === f; }); if (!all.length) all = playerSongs(); var i = all.findIndex(function (s) { return s.id === state.track; }); state.track = all[(i + 1) % all.length].id; select.value = state.track; save(); if (Engine.playing || wanted) start(); render(); });
   mute.addEventListener('click', function () { state.muted = !state.muted; Engine.setVolume(state.vol, state.muted); save(); render(); });
   volIn.addEventListener('input', function () { state.vol = volIn.value / 100; if (state.vol > 0) state.muted = false; Engine.setVolume(state.vol, state.muted); save(); render(); });
 

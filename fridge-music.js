@@ -146,13 +146,7 @@
       kalimba: '2525272923232327252527292424252325252729232323272525272924242523................................................2525272923232327',
       synth_bass: '5.5.5.5.5.5.5.5.7.7.7.7.7.7.7.7.3.3.3.3.3.3.3.3.2.2.2.9.2.2.2.9.7.7.4.4.3.3.2.2.1.2.1.2.6.7.6.7.7.7.4.4.3.3.2.2.2.2.2.2.2.2.2.2.',
       pad: '7---------------9---------------5---------------6---------------9-------8-------7-------6-------9-------8-------6---------------'}},
-    // Disrupted Distillation: an original industrial piece (C# phrygian, 99 BPM) led by a didgeridoo solo over buzz
-    // pads, hard booms and metal, written to the measured feel of a Half-Life 2: Episode One combat cue; none of that
-    // cue's notes. Three linked parts (a loop). Part 1 (16 bars): bar 4 breaks down low (sub drop, deep didgeridoo), pound
-    // toms add off-beat half beats, bar 8 builds a pat-patapat crescendo into the pow (boom + crash); section B (the
-    // column) leans on the flat 2nd, breaks down again at bar 12 and builds at 16. Part 2 (Pressure, 16 bars): a
-    // half-time crush, the didgeridoo duelling its own high toots, a one-semitone lift in bars 13-14. Part 3 (Blowout,
-    // 8 bars): everything drops to the deep drone and the steam, then pressure builds back to the top.
+    // Disrupted Distillation: an original industrial piece (C# phrygian, 99 BPM), three linked parts (a loop).
     {id: "disrupted-distillation", artist: "fridge.run", genre: "Industrial", title: "Disrupted Distillation", mood: "industrial, didgeridoo", movements: [
       {name: "Part 1", was: "disrupted-distillation", bpm: 99, root: 49, scale: "phrygian", seed: 17, bars: 16, exact: true, parts: {
         boom: "x.......x.x.....x.....x...x.x...x.......x.x.....x...............x.......x.x.....x.....x...x.x...x.......x.x.....x.......x...x.x.x.......x.x.....x.....x...x.x...x.......x.x.....x...............x.......x.x.....x.....x...x.x...x...x...x.x.....x...x...x.x.xxxx",
@@ -1387,14 +1381,35 @@
     mute.setAttribute('aria-pressed', String(state.muted));
     mute.textContent = state.muted || state.vol === 0 ? '🔇' : '🔉';
     live.textContent = s.title;
+    msSync();
   }
   function start() { var s = songById(state.track); Engine.setVolume(state.vol, state.muted); return Engine.start(s).then(function () { wanted = false; disarm(); save(); render(); if (chan) chan.postMessage('playing'); }, function () {}); }
   function stop() { wanted = false; disarm(); Engine.stop(); save(); render(); }
+  // ⏭ and the browser's previous/next: the next (or last) song in the same genre family, playing on if it was playing
+  function skip(by) {
+    var cur = songById(state.track), f = familyOf(cur), all = playerSongs().filter(function (s) { return familyOf(s) === f; });
+    if (!all.length) all = playerSongs();
+    var i = all.findIndex(function (s) { return s.id === state.track; });
+    state.track = all[(i + by + all.length) % all.length].id; select.value = state.track; save(); if (Engine.playing || wanted) start(); render();
+  }
+  // Media Session: the browser's own media controls (Frown's now-playing control, keyboard media keys, a phone's lock
+  // screen) can play, pause and skip. The music is Web Audio, so there is no <audio> element for them to find instead.
+  var ms = navigator.mediaSession;
+  function msSync() {
+    if (!ms) return;
+    try {
+      var s = songById(state.track);
+      if (window.MediaMetadata) ms.metadata = new MediaMetadata({title: shortTitle(s), artist: s.artist || 'fridge.run', album: familyOf(s).name + ' · fridge.run music'});
+      ms.playbackState = Engine.playing ? 'playing' : 'paused';
+    } catch (e) {}
+  }
+  if (ms) [['play', function () { if (!Engine.playing) start(); }], ['pause', function () { if (Engine.playing) stop(); }],
+    ['nexttrack', function () { skip(1); }], ['previoustrack', function () { skip(-1); }]].forEach(function (h) { try { ms.setActionHandler(h[0], h[1]); } catch (e) {} });
 
   // waiting to resume after a page change (wanted, not yet audible): pressing play is the gesture that starts it
   play.addEventListener('click', function () { if (Engine.playing) stop(); else start(); });
   select.addEventListener('change', function () { state.track = select.value; save(); if (Engine.playing) start(); render(); });
-  next.addEventListener('click', function () { var cur = songById(state.track), f = familyOf(cur), all = playerSongs().filter(function (s) { return familyOf(s) === f; }); if (!all.length) all = playerSongs(); var i = all.findIndex(function (s) { return s.id === state.track; }); state.track = all[(i + 1) % all.length].id; select.value = state.track; save(); if (Engine.playing || wanted) start(); render(); });
+  next.addEventListener('click', function () { skip(1); });
   mute.addEventListener('click', function () { state.muted = !state.muted; Engine.setVolume(state.vol, state.muted); save(); render(); });
   volIn.addEventListener('input', function () { state.vol = volIn.value / 100; if (state.vol > 0) state.muted = false; Engine.setVolume(state.vol, state.muted); save(); render(); });
 

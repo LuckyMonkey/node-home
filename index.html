@@ -144,7 +144,7 @@
     .fine { margin: 16px 0 0; font-size: 14px; line-height: 1.5; font-weight: 600; color: #c3c6cd; text-align: center; letter-spacing: .02em; text-shadow: 0 1px 6px rgba(0, 0, 0, .8); }
 
     /* ---- fridge emoji campaign star (fridge.run/emoji) ----------------------------
-       A sticker pinned to the side of the wall: noticeable, one tap to the campaign.
+       A sticker on the side of the wall (no pin: it wiggles, owner 2026-12-23): noticeable, one tap to the campaign.
        Desktop: right edge, middle. Phones: small, bottom-right, clear of the panel. */
     .fe-star { position: fixed; right: clamp(16px, 3vw, 48px); top: 50%; z-index: 4; width: 172px; height: 172px; margin-top: -86px;
       display: block; text-decoration: none; color: #1d1d1f; filter: drop-shadow(0 14px 22px rgba(0,0,0,.45));
@@ -156,14 +156,11 @@
     .fe-burst img { width: 46px; height: 46px; display: block; background: #fff; border-radius: 12px; padding: 4px; box-shadow: 0 2px 6px rgba(0,0,0,.18); }
     .fe-burst b { font: 800 17px/1.05 -apple-system, "Segoe UI", Roboto, Arial, sans-serif; letter-spacing: -.02em; margin-top: 4px; }
     .fe-burst small { font: 700 12px/1.1 -apple-system, "Segoe UI", Roboto, Arial, sans-serif; background: #1d1d1f; color: #ffd60a; padding: 4px 9px; border-radius: 999px; margin-top: 2px; }
-    .fe-pin { position: absolute; top: -6px; left: 50%; width: 18px; height: 18px; margin-left: -9px; border-radius: 50%; z-index: 1;
-      background: radial-gradient(circle at 35% 35%, #ff8a80, #e53935 60%, #9b1c1c); box-shadow: 0 3px 5px rgba(0,0,0,.4); }
     @keyframes fe-wobble { 0%, 86%, 100% { transform: rotate(8deg); } 89% { transform: rotate(-4deg) scale(1.06); } 92% { transform: rotate(12deg) scale(1.06); } 95% { transform: rotate(4deg); } }
     /* phones have no side space: a diagonal corner ribbon across the top-right corner instead (only the band takes taps) */
     @media (max-width: 760px) {
       .fe-star { top: 0; right: 0; margin: 0; width: 160px; height: 160px; overflow: hidden; pointer-events: none; transform: none; animation: none; filter: none; }
       .fe-star:hover, .fe-star:focus-visible { transform: none; }
-      .fe-pin { display: none; }
       .fe-burst { inset: auto; top: 44px; right: -53px; width: 230px; height: auto; padding: 7px 0; flex-direction: row; gap: 6px; clip-path: none;
         transform: rotate(45deg); pointer-events: auto; box-shadow: 0 4px 12px rgba(0,0,0,.45); border-top: 2px dashed rgba(29,29,31,.25); border-bottom: 2px dashed rgba(29,29,31,.25); }
       .fe-burst img { width: 20px; height: 20px; border-radius: 5px; padding: 2px; box-shadow: none; }
@@ -173,6 +170,39 @@
     }
     @media (prefers-reduced-motion: reduce) { .fe-star { animation: none; transition: none; } }
     @media print { .fe-star { display: none; } }
+    /* ---- Frown badge (frown.lol), owner 2026-12-23: the fridge emoji star's partner on the LEFT side. Frown's frowning
+       face with the question in yellow running round its edge (no disc, no ring, no dots); the words are a picture, so CSS only turns it; one tap to frown.lol. No bounce (that is the
+       star's): the face tilts slowly left and right while the ring of words turns, lingering and flipping. Two stacked layers, each
+       turned with transform only, so the browser moves them without repainting. Phones: a corner ribbon top-left. */
+    .fr-badge { position: fixed; left: clamp(16px, 3vw, 48px); top: 64%; z-index: 4; width: 172px; height: 172px; margin-top: -86px;
+      display: block; text-decoration: none; filter: drop-shadow(0 14px 22px rgba(0,0,0,.45)); transition: transform .2s ease; }
+    .fr-badge:hover, .fr-badge:focus-visible { transform: scale(1.08); }
+    .fr-badge:focus-visible { outline: 3px solid #fff; outline-offset: 6px; border-radius: 50%; }
+    .fr-badge > svg, .fr-badge > img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; overflow: visible; }
+    .fr-badge .fr-words { animation: fr-spin 10s linear infinite; }   /* the ring is a picture (tools/frown-ring.py), turned by CSS */
+    .fr-badge .fr-face { animation: fr-tilt 4.2s ease-in-out infinite alternate-reverse; }
+    .fr-ribbon { display: none; }
+    @keyframes fr-tilt { from { transform: rotate(-9deg); } to { transform: rotate(9deg); } }
+    /* turns all the time: drifts slowly so the top words can be read, flips half a turn quickly, drifts so the bottom
+       words (now upright) can be read, flips again */
+    @keyframes fr-spin {
+      0% { transform: rotate(-12deg); }
+      42% { transform: rotate(12deg); animation-timing-function: cubic-bezier(.55, 0, .45, 1); }
+      50% { transform: rotate(168deg); }
+      92% { transform: rotate(192deg); animation-timing-function: cubic-bezier(.55, 0, .45, 1); }
+      100% { transform: rotate(348deg); }
+    }
+    @media (max-width: 760px) {
+      .fr-badge { top: 0; left: 0; margin: 0; width: 170px; height: 170px; overflow: hidden; pointer-events: none; filter: none; }
+      .fr-badge:hover, .fr-badge:focus-visible { transform: none; }
+      .fr-badge > svg, .fr-badge > img { display: none; }
+      .fr-ribbon { position: absolute; top: 56px; left: -52px; width: 236px; padding: 7px 0; display: flex; align-items: center; justify-content: center; gap: 6px;
+        transform: rotate(-45deg); pointer-events: auto; background: #6a3fd0; color: #ffd60a; box-shadow: 0 4px 12px rgba(0,0,0,.45);
+        border-top: 2px dashed rgba(255,214,10,.45); border-bottom: 2px dashed rgba(255,214,10,.45); font: 800 12px/1 -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+      .fr-ribbon svg { position: static; display: block; width: 18px; height: 18px; flex: none; }
+    }
+    @media (prefers-reduced-motion: reduce) { .fr-badge, .fr-badge > svg, .fr-badge > img { animation: none !important; transition: none; } }
+    @media print { .fr-badge { display: none; } }
     .fe-short { display: none; }
     @media (max-width: 760px) { .fe-long { display: none; } .fe-short { display: inline; } }
   </style>
@@ -180,8 +210,20 @@
 <body>
   <!-- Fridge emoji campaign: a pinned star sticker that links to fridge.run/emoji -->
   <a class="fe-star" href="./emoji/" aria-label="Help get a refrigerator emoji: see the campaign and sign the petition">
-    <span class="fe-pin" aria-hidden="true"></span>
     <span class="fe-burst"><img src="./emoji/concepts/classic-base.svg" alt=""><b>Fridge emoji?</b><small><span class="fe-long">Sign the petition</span><span class="fe-short">Sign</span> ›</small></span>
+  </a>
+  <!-- Frown badge: the frowning face with its question round the edge, links to frown.lol (left side) -->
+  <a class="fr-badge" href="http://frown.lol/" aria-label="Want to know what makes us frown? Frown, the fridge's own web browser, at frown.lol">
+    <img class="fr-words" src="./frown-ring.png" alt="" width="172" height="172" decoding="async">
+    <svg class="fr-face" viewBox="0 0 172 172" aria-hidden="true" focusable="false">
+      <defs><radialGradient id="fr-fill" cx=".42" cy=".36" r=".7"><stop offset="0" stop-color="#ffdc6a"/><stop offset=".7" stop-color="#f9c740"/><stop offset="1" stop-color="#e9a923"/></radialGradient></defs>
+      <g transform="translate(86 86) scale(.5) translate(-128 -128)">
+        <circle cx="128" cy="128" r="114" fill="url(#fr-fill)" stroke="#a8720f" stroke-width="8"/>
+        <ellipse cx="88" cy="102" rx="15" ry="22" fill="#3b2a0e"/><ellipse cx="168" cy="102" rx="15" ry="22" fill="#3b2a0e"/>
+        <path d="M74 192Q128 138 182 192" fill="none" stroke="#3b2a0e" stroke-width="17" stroke-linecap="round"/>
+      </g>
+    </svg>
+    <span class="fr-ribbon"><svg viewBox="0 0 256 256" aria-hidden="true" focusable="false"><circle cx="128" cy="128" r="114" fill="#f9c740" stroke="#a8720f" stroke-width="10"/><ellipse cx="88" cy="102" rx="16" ry="23" fill="#3b2a0e"/><ellipse cx="168" cy="102" rx="16" ry="23" fill="#3b2a0e"/><path d="M74 192Q128 138 182 192" fill="none" stroke="#3b2a0e" stroke-width="18" stroke-linecap="round"/></svg>What makes us frown? ›</span>
   </a>
   <div class="wall" id="wall" aria-hidden="true"></div>
   <div class="shade" aria-hidden="true"></div>

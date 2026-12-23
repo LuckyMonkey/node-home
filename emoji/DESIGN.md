@@ -21,7 +21,7 @@ A future Unicode refrigerator character, if approved, would be an *encoded conce
 
 | File | Intended distinction |
 |---|---|
-| `classic-base.svg` | Reference geometry; white doors, black handles, simple dark seam |
+| `classic-base.svg` | The emoji: white glossy doors, metal handles, depth on its left side, soft shadow (23 Dec 2026). `classic-flat.svg` is the earlier flat outline |
 | `ios-inspired.svg` | Softer silhouette, rounded door corners, gentle **flat** gray highlights |
 | `windows-inspired.svg` | Geometric, square-ish, crisp uniform outlines |
 | `android-inspired.svg` | Bold high-contrast line work for small UI sizes |

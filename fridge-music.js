@@ -1278,11 +1278,14 @@
     get level() { return intensity; },
     setLevel: function (x) { intensity = Math.max(0, Math.min(1.5, +x || 0)); if (ctx) bedLevel(); },
     get playing() { return !!timer; }, get song() { return song; },
-    start: function (s, at) {                         // at: which movement of a song in movements (default the first)
+    /** Where the music is: the movement, the step in it and the tempo (for the player's quick resume), or null. */
+    get position() { return song && timer ? {at: song.__index || 0, step: step % (16 * barsOf(song)), bpm: song.bpm || 100} : null; },
+    start: function (s, at, from) {                   // at: which movement of a song in movements (default the first);
+                                                      // from: a step to start at (rounded down to its bar)
       if (!AC) return Promise.reject(new Error('No Web Audio here'));
       audio(); Engine.stop(true);
       s = playable(s, at);
-      song = s; step = 0; played = 0; rand = rng(s.seed || 1); groove = grooveOf(s); grand = rng(((s.seed || 1) * 104729) >>> 0); nextAt = ctx.currentTime + 0.08; bedOff(); bedOn(s);
+      song = s; step = from > 0 ? (Math.floor(from / 16) * 16) % (16 * barsOf(s)) : 0; played = 0; rand = rng(s.seed || 1); groove = grooveOf(s); grand = rng(((s.seed || 1) * 104729) >>> 0); nextAt = ctx.currentTime + 0.08; bedOff(); bedOn(s);
       prefetchSongSamples(s); prefetchSongSamples(nextOf(s));
       return (ctx.state === 'suspended' ? ctx.resume() : Promise.resolve()).then(function () {
         master.gain.cancelScheduledValues(ctx.currentTime); master.gain.setValueAtTime(master.gain.value, ctx.currentTime);
@@ -1383,7 +1386,24 @@
     live.textContent = s.title;
     msSync();
   }
-  function start() { var s = songById(state.track); Engine.setVolume(state.vol, state.muted); return Engine.start(s).then(function () { wanted = false; disarm(); save(); render(); if (chan) chan.postMessage('playing'); }, function () {}); }
+  // Quick resume (owner 2026-12-23: music should not break going page to page): leaving a page while it plays leaves a
+  // short-lived cookie (song, movement, step, tempo, time); the next page with a player picks it up when it loads and
+  // starts at the bar the music would have reached, instead of the top of the song.
+  var RESUME = 'fridge_music_resume';
+  function saveResume() {
+    var p = Engine.position; if (!p) return;
+    try { document.cookie = RESUME + '=' + encodeURIComponent([state.track, p.at, p.step, p.bpm, Date.now()].join('|')) + '; path=/; max-age=120; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : ''); } catch (e) {}
+  }
+  var resumeAt = (function () {
+    try {
+      var m = document.cookie.match(new RegExp('(?:^|;\\s*)' + RESUME + '=([^;]*)')); if (!m) return null;
+      document.cookie = RESUME + '=; path=/; max-age=0; SameSite=Lax';
+      var a = decodeURIComponent(m[1]).split('|'), age = (Date.now() - (+a[4] || 0)) / 1000;
+      if (!(age >= 0 && age < 120)) return null;
+      return {id: a[0], at: +a[1] || 0, step: Math.ceil(((+a[2] || 0) + age * (+a[3] || 100) / 15) / 16) * 16};   // bpm/15 = steps a second
+    } catch (e) { return null; }
+  }());
+  function start() { var s = songById(state.track), r = resumeAt && resumeAt.id === state.track ? resumeAt : null; resumeAt = null; Engine.setVolume(state.vol, state.muted); return Engine.start(s, r ? r.at : 0, r ? r.step : 0).then(function () { wanted = false; disarm(); save(); render(); if (chan) chan.postMessage('playing'); }, function () {}); }
   function stop() { wanted = false; disarm(); Engine.stop(); save(); render(); }
   // ⏭ and the browser's previous/next: the next (or last) song in the same genre family, playing on if it was playing
   function skip(by) {
@@ -1428,7 +1448,7 @@
 
   var chan = null;
   try { chan = new BroadcastChannel('fridge-music'); chan.onmessage = function (m) { if (m.data === 'playing' && Engine.playing) { Engine.stop(true); wanted = false; save(); render(); } }; } catch (e) {}
-  window.addEventListener('pagehide', function () { if (Engine.playing) { wanted = true; save(); } });
+  window.addEventListener('pagehide', function () { if (Engine.playing) { wanted = true; save(); saveResume(); } });
   window.addEventListener('storage', function (e) { if (e.key === SONGS_KEY) fillSongs(); });
 
   function mount() {

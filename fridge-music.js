@@ -18,7 +18,7 @@
  * list on that site. Each site remembers its own choice in localStorage; nothing is sent anywhere.
  * window.FridgeMusic is the engine: { songs, instruments, start(song), stop(), setVolume(v), onStep(fn), onSong(fn), resolve,
  *   songById(id), setLevel(x), noteName(song, degree), genres, familyOf(song), shelved(song), shortTitle(song) }. Every song names a
- *   `genre`; the genres fall into families (City, Electronic, Ambient, Hip-hop, Industrial & rock, Jungle & dub), which
+ *   `genre`; the genres fall into families (City, Drum and bass, Electronic, Ambient, Hip-hop, Industrial & rock, Jungle & dub), which
  *   are the sections of the player's song list.
  * Songs may span several bars (a part's pattern is 16 steps per bar; shorter patterns repeat), may name `layers`
  * (part -> the intensity it needs, 0..1.5, see setLevel) and `bpmRise` (extra BPM at full intensity), and may set
@@ -248,7 +248,8 @@
   // and of the music page. A genre not listed here lands in "Other"; songs made on the music page are "Yours".
   var GENRES = [
     {id: 'city', name: 'City', genres: ['City jazz', 'City ambient', 'City funk', 'Downtempo', 'Corporate tech']},
-    {id: 'electronic', name: 'Electronic', genres: ['Drum and bass', 'Liquid drum and bass', 'Neurofunk', 'Big beat', 'Synth electronica', 'Progressive house', 'Bass house', 'Breakcore', 'Synth-pop']},
+    {id: 'dnb', name: 'Drum and bass, neurofunk', genres: ['Drum and bass', 'Liquid drum and bass', 'Neurofunk']},
+    {id: 'electronic', name: 'Electronic', genres: ['Big beat', 'Synth electronica', 'Progressive house', 'Bass house', 'Breakcore', 'Synth-pop']},
     {id: 'ambient', name: 'Ambient', genres: ['Ambient', 'Dark ambient', 'Cyber ambient', 'Whale song']},
     {id: 'hiphop', name: 'Hip-hop', genres: ['Hip-hop', 'Phonk', 'Emo trap']},
     {id: 'heavy', name: 'Industrial & rock', genres: ['Industrial', 'Gothic rock']},

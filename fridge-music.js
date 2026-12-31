@@ -30,6 +30,8 @@
  * `next` (a song id) to play on into that song when it ends - songs linked into parts - and `shift` (semitones per
  * bar, e.g. [0, 0, 0, -5]) to move a bar's notes into another key, for breakdowns. A song is 1-16 bars (two 8-bar sections at most; link songs for more); `tempo` (BPM
  * per bar) lets a song speed up or slow down section by section, and `sections` ({bar index: name}) names its parts.
+ * `lfo` (part -> {rate, shape, depth, open, bite}) wobbles a melodic part in time, step by step, and `pump` (part -> 0..1)
+ * ducks a part under the kick (both 2026-12-31; see lfoChain and pumpNode).
  * `keys` ({part: {root, scale}}) gives a part its own key (scales include 'chromatic' for melodies outside any mode).
  * Wet sounds (all optional): `space` (part -> 0..0.6, a send to one dark reverb, built only when used), `glitch`
  * (sample part -> 0..1, a pitched-down, stuttered echo made from the sample itself), and the shared echo's
@@ -288,7 +290,8 @@
   }
 
   // ---- instruments: tiny synthesized voices -----------------------------------------------------------------------
-  var ctx = null, master = null, noiseBuf = null, echo = null, send = 0, space = null, spaceSend = 0, glitchAmt = 0, stepDur = 0.12;
+  var ctx = null, master = null, noiseBuf = null, echo = null, send = 0, space = null, spaceSend = 0, glitchAmt = 0, stepDur = 0.12,
+    lfoNow = null, noteAt = 0, noteLen = 0, pumpAmt = 0, pumpBus = null;
   function audio() {
     if (!ctx) {
       ctx = new AC(); master = ctx.createGain(); master.gain.value = 0; master.connect(ctx.destination);
@@ -305,11 +308,68 @@
   // where a voice plays into: the master, plus the echo when the part being played sends to it
   // (and the space - a reverb - when it sends to that)
   function out() {
-    if (!send && !spaceSend) return master;
-    var dry = ctx.createGain(); dry.connect(master);
+    if (!send && !spaceSend && !pumpAmt && !lfoNow) return master;
+    var dry = ctx.createGain();
+    if (pumpAmt) {                                                            // the part of it that ducks under the kick
+      var still = ctx.createGain(), ducked = ctx.createGain(); still.gain.value = 1 - pumpAmt; ducked.gain.value = pumpAmt;
+      dry.connect(still); still.connect(master); dry.connect(ducked); ducked.connect(pumpNode());
+    } else dry.connect(master);
     if (send) { var wet = ctx.createGain(); wet.gain.value = send; dry.connect(wet); wet.connect(echo.inp); }
     if (spaceSend) { var sp = ctx.createGain(); sp.gain.value = spaceSend; dry.connect(sp); sp.connect(spaceBus().inp); }
-    return dry;
+    return lfoNow ? lfoChain(lfoNow, noteAt, noteLen, dry, false) : dry;
+  }
+  // Pump: parts that make room for the kick (song.pump[part], 0-1), as a sidechain compressor would. One gain for the
+  // whole song dips at every kick and comes back over about a step and a half.
+  function pumpNode() { if (!pumpBus) { pumpBus = ctx.createGain(); pumpBus.connect(master); } return pumpBus; }
+  var pumpWas = null;   // the last dip: down at .t, back up from .a to .b
+  function pumpHit(t, dur) {
+    var g = pumpNode().gain, at = Math.max(ctx.currentTime, t - 0.004), v = 1;
+    if (pumpWas && at < pumpWas.b) { if (at <= pumpWas.t) return; v = at <= pumpWas.a ? 0 : (at - pumpWas.a) / (pumpWas.b - pumpWas.a); }   // still coming back
+    g.cancelScheduledValues(at); if (v < 1 && at > pumpWas.a) g.linearRampToValueAtTime(v, at); else g.setValueAtTime(v, at);
+    pumpWas = {t: t, a: t + dur * 0.5, b: t + dur * 2.2};
+    g.linearRampToValueAtTime(0, t + 0.003); g.setValueAtTime(0, pumpWas.a); g.linearRampToValueAtTime(1, pumpWas.b);
+  }
+  // The LFO (2026-12-31): a wobble for any melodic part. song.lfo[part] = {rate, shape, depth, open, bite}: a slow
+  // oscillator, locked to the tempo, that opens and shuts two low-passes in a row (24 dB an octave) over the part.
+  //   rate   a pattern on the step grid, like the notes: 1 2 3 4 6 8 = that many wobbles a beat, h = one in two beats,
+  //          0 = stay open, . = carry on; a single character is one speed all through. It may change while a note is held, and every change starts a new wobble.
+  //   shape  sine, fall (snaps open, closes), rise (opens, snaps shut), square (open and shut)
+  //   depth  0-1, how far it shuts (1 = five octaves); open = the cutoff when open, Hz; bite = 0-1, resonance
+  // Every note starts its own wobble, so the rhythm is the same each time.
+  var LFO_RATES = {h: 0.5, 0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 6: 6, 8: 8};
+  var LFO_SHAPES = {
+    sine: function (p) { return (1 - Math.cos(2 * Math.PI * p)) / 2; },
+    fall: function (p) { return p < 0.06 ? p / 0.06 : Math.pow(1 - (p - 0.06) / 0.94, 1.3); },
+    rise: function (p) { return p > 0.94 ? (1 - p) / 0.06 : Math.pow(p / 0.94, 1.3); },
+    square: function (p) { return p < 0.05 ? p / 0.05 : p < 0.5 ? 1 : p < 0.55 ? (0.55 - p) / 0.05 : 0; }
+  };
+  var LFO_PLAIN = {rate: '2', shape: 'sine', depth: 0.8, open: 2600, bite: 0.4};
+  /** A part's LFO with every setting filled in, or null when it has none (a voice may bring its own: instrument.lfo). */
+  function lfoOf(s, name) {
+    var ins = INSTRUMENTS[name], own = s.lfo && s.lfo[name], base = (ins && ins.lfo) || LFO_PLAIN; if (!ins || !ins.melodic || !(own || ins.lfo)) return null;
+    own = own || {}; var n = function (k, lo, hi) { var v = own[k] == null || !isFinite(+own[k]) ? base[k] : +own[k]; return Math.max(lo, Math.min(hi, v)); };
+    return {rate: /^[.h0-468]+$/.test(own.rate || '') ? own.rate : base.rate, shape: Object.prototype.hasOwnProperty.call(LFO_SHAPES, own.shape) ? own.shape : base.shape, depth: n('depth', 0, 1), open: n('open', 300, 8000), bite: n('bite', 0, 1)};
+  }
+  /** The LFO for one note: at step `at`, `steps` long. `segs` are its wobbles: [step in the note, wobbles a beat]. */
+  function lfoFor(s, name, at, steps) {
+    var L = lfoOf(s, name); if (!L || !L.depth) return null;
+    var r = L.rate, segs = [], c, i;
+    if (r.length === 1) segs.push([0, r === '.' ? 2 : LFO_RATES[r]]);           // one speed all through
+    else for (i = 0; i < steps; i++) { c = r.charAt((at + i) % r.length); if (c !== '.') segs.push([i, LFO_RATES[c]]); }
+    if (!segs.length || segs[0][0]) { for (i = 1, c = '.'; i <= r.length && c === '.'; i++) c = r.charAt((((at - i) % r.length) + r.length) % r.length); segs.unshift([0, c === '.' ? 2 : LFO_RATES[c]]); }
+    return {shape: L.shape, depth: L.depth, open: L.open, bite: L.bite, segs: segs, id: [L.shape, L.depth, L.open, L.bite, segs.join(' ')].join('/')};
+  }
+  function lfoChain(L, t, len, to, driven) {
+    var gap = 0.002, n = Math.max(2, Math.ceil(len / gap) + 1), curve = new Float32Array(n), shape = LFO_SHAPES[L.shape], k = 0;
+    for (var i = 0; i < n; i++) {
+      var at = i / (n - 1) * len / stepDur; while (k + 1 < L.segs.length && at >= L.segs[k + 1][0] - 1e-6) k++;
+      var rate = L.segs[k][1], p = (at - L.segs[k][0]) * rate / 4;             // four steps to a beat
+      curve[i] = rate ? -6000 * L.depth * (1 - shape(p - Math.floor(p))) : 0;
+    }
+    var a = filt('lowpass', L.open, 0.5 + L.bite * 9), b = filt('lowpass', L.open, 0.5);   // a low-pass's Q is in dB
+    [a, b].forEach(function (f) { f.detune.setValueCurveAtTime(curve, t, len); }); a.connect(b);
+    if (driven) { var w = shaper(3); b.connect(w); w.connect(to); } else b.connect(to);
+    return a;
   }
   // Space: one dark reverb (a convolver with a made-up 2.4 s room: noise that decays and darkens), built only when a
   // song sends to it (song.space[part], 0-0.6) - the wet, washed sound. One for the whole page.
@@ -700,20 +760,20 @@
   // and kept as a short buffer: from then on it costs one buffer source and one gain. A song's notes are asked for as
   // it starts, a movement ahead (bakeSong); one that is not ready yet plays live, sounding the same.
   var BAKE = {bytes: 12582912, tail: 0.1, at: 0.002}, baked = {}, bakeOrder = [], bakeBytes = 0, bakeQ = [], baking = false;
-  function bakeKey(id, freq, len) { return id + '|' + Math.round(freq * 16) + '|' + Math.round(len * 2000) + '|' + Math.round(stepDur * 4000) + '|' + ctx.sampleRate; }
+  function bakeKey(id, freq, len) { return id + '|' + Math.round(freq * 16) + '|' + Math.round(len * 2000) + '|' + Math.round(stepDur * 4000) + '|' + ctx.sampleRate + (lfoNow ? '|' + lfoNow.id : ''); }
   function bake(id, build, freq, len) {
     var OAC = window.OfflineAudioContext, key = bakeKey(id, freq, len);
     if (!OAC || !noiseBuf || baked[key] !== undefined) return key;
-    baked[key] = null; bakeQ.push({key: key, build: build, freq: freq, len: len, step: stepDur}); nextBake(); return key;
+    baked[key] = null; bakeQ.push({key: key, build: build, freq: freq, len: len, step: stepDur, lfo: lfoNow}); nextBake(); return key;
   }
   function nextBake() {
     if (baking || !bakeQ.length) return;
-    var j = bakeQ.shift(), off, live = [ctx, stepDur];
+    var j = bakeQ.shift(), off, live = [ctx, stepDur, lfoNow];
     try {
       off = new window.OfflineAudioContext(1, Math.ceil((j.len + BAKE.tail) * live[0].sampleRate), live[0].sampleRate);
-      ctx = off; stepDur = j.step;                                            // the voice builds its chain on this one
-      j.build(BAKE.at, j.freq, j.len, off.destination);
-    } catch (e) { off = null; } finally { ctx = live[0]; stepDur = live[1]; }
+      ctx = off; stepDur = j.step; lfoNow = null;                                          // the voice builds its chain on this one
+      j.build(BAKE.at, j.freq, j.len, j.lfo ? lfoChain(j.lfo, BAKE.at, j.len, off.destination, true) : off.destination);
+    } catch (e) { off = null; } finally { ctx = live[0]; stepDur = live[1]; lfoNow = live[2]; }
     if (!off) { nextBake(); return; }                                         // this note simply stays live
     baking = true;
     var done = function (b) {
@@ -728,24 +788,26 @@
   }
   // play a voice: its kept buffer, or live (into a gain, so both have the same level) while there is none
   function playBaked(id, build, t, freq, peak, len) {
-    var b = baked[bake(id, build, freq, len)], g = ctx.createGain(); g.gain.value = peak; g.connect(out());
-    if (!b) { build(t, freq, len, g); return; }
+    var b = baked[bake(id, build, freq, len)], g = ctx.createGain(), L = lfoNow; g.gain.value = peak;
+    lfoNow = null; g.connect(out()); lfoNow = L;                                // the wobble is in the kept note already
+    if (!b) { build(t, freq, len, L ? lfoChain(L, t, len, g, true) : g); return; }
     var n = ctx.createBufferSource(); n.buffer = b; n.connect(g); n.start(Math.max(0, t - BAKE.at));
   }
   /** Ask for every different note the baked voices play in a song (or movement). */
   function bakeSong(s) {
     if (!s || !s.parts) return;
-    var keep = stepDur, base = +s.bpm || 100;
+    var keep = stepDur, held = lfoNow, base = +s.bpm || 100;
     Object.keys(s.parts).forEach(function (name) {
       var ins = INSTRUMENTS[name], pat = String(s.parts[name] || ''), key = keyOf(s, name); if (!ins || !ins.bake) return;
       for (var i = 0; i < pat.length; i++) {
         var c = pat.charAt(i), bar = Math.floor(i / 16), tb = s.tempo ? +s.tempo[bar] : 0, len; if (!/[1-9xod]/.test(c)) continue;
         stepDur = len = 60 / (tb >= 40 && tb <= 200 ? tb : base) / 4;
-        for (var k = i + 1; ins.melodic && k < pat.length && pat.charAt(k) === '-'; k++) len += stepDur;
+        for (var k = i + 1; ins.melodic && ins.held && k < pat.length && pat.charAt(k) === '-'; k++) len += stepDur;
+        lfoNow = ins.melodic ? lfoFor(s, name, i, k - i) : null;
         ins.bake(ins.melodic ? freqOf(key, +c) * Math.pow(2, (s.shift ? +s.shift[bar] || 0 : 0) / 12) : 0, len);
       }
     });
-    stepDur = keep;
+    stepDur = keep; lfoNow = held;
   }
   // The low end is its own voice (sub): the moving basses are cut below ~140 Hz and never blur it.
   function heldEnv(g, t, end, peak, att, rel) {
@@ -796,6 +858,17 @@
     [c, m, lfo].forEach(function (o) { o.start(t); o.stop(stop); });
   }
   var growlOf = {yow: growl.bind(null, 'yow'), roll: growl.bind(null, 'roll'), tear: growl.bind(null, 'tear')};
+  // Wobble bass: the raw, wide-open bass an LFO is made for - a saw and a square on the note, a saw an octave up,
+  // and two quiet saws either side for width (quiet, so their beating never drowns a wobble), driven together. On its own it is a flat buzz; its LFO (instrument.lfo) does the talking.
+  function wobbleBass(t, freq, len, to) {
+    var end = t + Math.max(0.06, len - 0.015), stop = end + 0.05, w = shaper(5), hp = filt('highpass', 230, 0.7), mid = filt('peaking', 1100, 0.7, 9), g = ctx.createGain();
+    [['sawtooth', 1, 0.55], ['sawtooth', 0.992, 0.17], ['sawtooth', 1.008, 0.17], ['square', 1, 0.2], ['sawtooth', 2, 0.16]].forEach(function (r) {
+      var o = ctx.createOscillator(), og = ctx.createGain(); o.type = r[0]; og.gain.value = r[2];
+      o.frequency.setValueAtTime(freq * r[1] * 1.04, t); o.frequency.exponentialRampToValueAtTime(freq * r[1], t + 0.025);
+      o.connect(og); og.connect(w); o.start(t); o.stop(stop);
+    });
+    w.connect(hp); hp.connect(mid); mid.connect(g); heldEnv(g, t, end, 0.8, 0.004, 0.025); g.connect(to);   // the lows are the sub's; the wobble lives in the middle
+  }
   // Riser: noise through a band-pass that climbs three octaves while it grows, with a saw climbing under it - the build
   // before a drop. It stops dead on the note's end. Held.
   function riser(t, freq, peak, len) {
@@ -1012,6 +1085,7 @@
     growl: {label: 'Growl bass', melodic: true, held: true, oct: -1, bake: function (f, len) { bake('yow', growlOf.yow, f / 2, len); }, play: function (t, v, f, len) { playBaked('yow', growlOf.yow, t, f / 2, 0.33 * v, len); }},
     growl_roll: {label: 'Growl bass (rolling)', melodic: true, held: true, oct: -1, bake: function (f, len) { bake('roll', growlOf.roll, f / 2, len); }, play: function (t, v, f, len) { playBaked('roll', growlOf.roll, t, f / 2, 0.33 * v, len); }},
     growl_tear: {label: 'Growl bass (tearing)', melodic: true, held: true, oct: -1, bake: function (f, len) { bake('tear', growlOf.tear, f / 2, len); }, play: function (t, v, f, len) { playBaked('tear', growlOf.tear, t, f / 2, 0.36 * v, len); }},
+    wobble_bass: {label: 'Wobble bass', melodic: true, held: true, oct: -1, lfo: {rate: '2', shape: 'sine', depth: 0.8, open: 4200, bite: 0.5}, bake: function (f, len) { bake('wob', wobbleBass, f / 2, len); }, play: function (t, v, f, len) { playBaked('wob', wobbleBass, t, f / 2, 0.3 * v, len); }},
     riser: {label: 'Riser', melodic: true, held: true, play: function (t, v, f, len) { riser(t, f, 0.12 * v, len); }},
     punch_kick: {label: 'Punch kick', bake: function () { bake('kick', punchKick, 0, 0.19); }, play: function (t, v) { playBaked('kick', punchKick, t, 0, 0.36 * v, 0.19); }},
     crack_snare: {label: 'Crack snare', bake: function () { bake('snare', crackSnare, 0, 0.21); }, play: function (t, v) { playBaked('snare', crackSnare, t, 0, 0.42 * v, 0.21); }}
@@ -1143,11 +1217,13 @@
       if (Math.abs(echo.fb.gain.value - efb) > 0.005) echo.fb.gain.setTargetAtTime(efb, ctx.currentTime, 0.1);
       if (Math.abs(echo.lp.frequency.value - etn) > 5) echo.lp.frequency.setTargetAtTime(etn, ctx.currentTime, 0.1);
       stepDur = dur;
+      if (song.pump && Object.keys(song.parts).some(function (k) { var p = String(song.parts[k] || ''); return /kick/.test(k) && INSTRUMENTS[k] && /[xd]/.test(p.charAt(g % p.length)); })) pumpHit(nextAt, dur);
       Object.keys(song.parts).forEach(function (name) {
         var ins = INSTRUMENTS[name], pat = String(song.parts[name] || ''); if (!ins || !pat) return;
         send = song.echo ? Math.max(0, Math.min(0.6, +song.echo[name] || 0)) : 0;          // how much of this part echoes
         spaceSend = song.space ? Math.max(0, Math.min(0.6, +song.space[name] || 0)) : 0;    // and how much goes to the space
         glitchAmt = song.glitch ? Math.max(0, Math.min(1, +song.glitch[name] || 0)) : 0;    // a sample's glitch echo
+        pumpAmt = song.pump ? Math.max(0, Math.min(1, +song.pump[name] || 0)) : 0; lfoNow = null;   // and how much of it ducks under the kick
         var mix = song.mix && song.mix[name] != null ? Math.max(0, Math.min(1.5, +song.mix[name])) : 1;   // this part's volume
         if (!mix) return;
         if (song.layers && song.layers[name] != null && intensity < song.layers[name]) return;   // not loud enough yet
@@ -1155,6 +1231,7 @@
         if (ins.melodic) {
           if (!/[1-9]/.test(c)) return;
           var len = dur; if (ins.held) { for (var k = at0 + 1; k < pat.length && pat.charAt(k) === '-'; k++) len += dur; }
+          lfoNow = lfoFor(song, name, g, Math.round(len / dur)); noteAt = nextAt; noteLen = len;
           var deg = +c + (!song.exact && rand() < 0.12 ? (rand() < 0.5 ? 1 : -1) : 0);   // a passing note now and then
           if (groove && grand() < groove.amt * 0.08) deg += grand() < 0.5 ? 2 : -1;        // a ghost-groove song wanders a little more
           var semis = song.shift ? (+song.shift[Math.floor(g / 16)] || 0) : 0;            // this bar's key change
@@ -1179,7 +1256,7 @@
         if (v) ins.play(nextAt + (rand() - 0.5) * 0.006, v);
         if (v && c === 'd') ins.play(nextAt + (song.exact ? dur : dur * (s % 2 ? 0.94 : 1.06)) / 2, v * 0.8);   // the half beat
       });
-      send = 0; spaceSend = 0; glitchAmt = 0;
+      send = 0; spaceSend = 0; glitchAmt = 0; pumpAmt = 0; lfoNow = null;
       var at = nextAt, st = s, gst = g;
       stepFns.forEach(function (fn) { try { fn(st, at, gst); } catch (e) {} });          // step in bar, time, step in song
       nextAt += song.exact ? dur : dur * (s % 2 ? 0.94 : 1.06);                              // a little swing (not for exact songs)
@@ -1417,7 +1494,7 @@
 
   var Engine = {
     get songs() { return allSongs(); }, builtIn: BUILT_IN, get instruments() { syncSamples(); return INSTRUMENTS; }, scales: SCALES, customKey: SONGS_KEY,
-    songById: songById, noteName: noteName, genres: GENRES, familyOf: familyOf, shelved: shelved, shortTitle: shortTitle, barsOf: barsOf, keyOf: keyOf, movementsOf: movementsOf, playable: playable, repeatOf: repeatOf,
+    songById: songById, noteName: noteName, genres: GENRES, familyOf: familyOf, shelved: shelved, shortTitle: shortTitle, barsOf: barsOf, keyOf: keyOf, lfoOf: lfoOf, movementsOf: movementsOf, playable: playable, repeatOf: repeatOf,
     get played() { return played; },
     get level() { return intensity; },
     setLevel: function (x) { intensity = Math.max(0, Math.min(1.5, +x || 0)); if (ctx) bedLevel(); },

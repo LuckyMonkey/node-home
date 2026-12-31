@@ -6,7 +6,7 @@
  * brass for darker songs; boom, crack, distorted lead, didgeridoo drone and gulls for industrial ones; harpsichord, guzheng,
  * koto, taiko, boop, FM bell, cyber pad, pulse arp and a fridge hum for the cyber-ambient ones; electric piano, piano,
  * strings, vibraphone, pluck, supersaw, house stab, upright and Reese bass, ride, brush, rim, tambourine and a break snare
- * for the city ones (a voice with `chord` plays a chord on each note) - and a seed. A small Web Audio sequencer plays them
+ * for the city ones; a clean sub, a moving Reese, three growl basses, a riser and a hard kit for neurofunk (a voice with `chord` plays a chord on each note) - and a seed. A small Web Audio sequencer plays them
  * with seeded variations and a fill every fourth bar; parts named smp_<id> play short samples (see 'samples' below) (song.mix sets a part's volume, song.echo sends parts to one shared tempo echo), so a song never repeats exactly. No audio files.
  *
  *   <script src="https://fridge.run/fridge-music.js" defer></script>        off until you turn it on (go.fridge.run)
@@ -17,7 +17,7 @@
  * speaker button (mute) with a vertical volume slider. Songs saved on the music page (go.fridge.run/music) join the
  * list on that site. Each site remembers its own choice in localStorage; nothing is sent anywhere.
  * window.FridgeMusic is the engine: { songs, instruments, start(song), stop(), setVolume(v), onStep(fn), onSong(fn), resolve,
- *   songById(id), setLevel(x), noteName(song, degree), genres, familyOf(song), shortTitle(song) }. Every song names a
+ *   songById(id), setLevel(x), noteName(song, degree), genres, familyOf(song), shelved(song), shortTitle(song) }. Every song names a
  *   `genre`; the genres fall into families (City, Electronic, Ambient, Hip-hop, Industrial & rock, Jungle & dub), which
  *   are the sections of the player's song list.
  * Songs may span several bars (a part's pattern is 16 steps per bar; shorter patterns repeat), may name `layers`
@@ -246,7 +246,7 @@
   // and of the music page. A genre not listed here lands in "Other"; songs made on the music page are "Yours".
   var GENRES = [
     {id: 'city', name: 'City', genres: ['City jazz', 'City ambient', 'City funk', 'Downtempo', 'Corporate tech']},
-    {id: 'electronic', name: 'Electronic', genres: ['Drum and bass', 'Liquid drum and bass', 'Big beat', 'Synth electronica', 'Progressive house', 'Bass house', 'Breakcore', 'Synth-pop']},
+    {id: 'electronic', name: 'Electronic', genres: ['Drum and bass', 'Liquid drum and bass', 'Neurofunk', 'Big beat', 'Synth electronica', 'Progressive house', 'Bass house', 'Breakcore', 'Synth-pop']},
     {id: 'ambient', name: 'Ambient', genres: ['Ambient', 'Dark ambient', 'Cyber ambient', 'Whale song']},
     {id: 'hiphop', name: 'Hip-hop', genres: ['Hip-hop', 'Phonk', 'Emo trap']},
     {id: 'heavy', name: 'Industrial & rock', genres: ['Industrial', 'Gothic rock']},
@@ -257,6 +257,19 @@
     var g = String(s && s.genre || '').toLowerCase();
     for (var i = 0; i < GENRES.length; i++) if (GENRES[i].genres.some(function (x) { return x.toLowerCase() === g; })) return GENRES[i];
     return OTHER;
+  }
+  // ---- the shelf: a site's Christmas songs are on the list from 1 December to 1 January, New York time, and rest on a
+  // shelf for the other eleven months (owner 2026-12-31): not in the player's list, never picked by it, and still
+  // there for songById, old links and the music page, which keeps them in a box at the end of its list. Decided from
+  // the clock alone, the same for every visitor: New York is five hours behind UTC all through those weeks.
+  var SHELF = {genre: 'christmas', name: 'Christmas box', from: 1201, to: 101, back: '1 December'};
+  function onShelf(now) {
+    var d = new Date((now == null ? Date.now() : +now) - 18000000), day = (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
+    return day > SHELF.to && day < SHELF.from;
+  }
+  /** The shelf a song rests on now ({name, back}), or null while it is on the list. Your own songs never go on it. */
+  function shelved(s, now) {
+    return s && String(s.genre || '').toLowerCase() === SHELF.genre && familyOf(s) !== YOURS && onShelf(now) ? SHELF : null;
   }
   // "Control (Metro Station cover)" -> "Control": a bracket that only repeats the genre, the artist or "cover" goes
   function shortTitle(s) {
@@ -324,16 +337,16 @@
     o.connect(lp); lp.connect(g); g.connect(out()); o.start(t); o.stop(end + 0.05);
   }
   function env(g, t, peak, a, d) { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + d); }
-  function drum(t, f0, f1, decay, peak, type, slap) {
+  function drum(t, f0, f1, decay, peak, type, slap, to) {
     var o = ctx.createOscillator(), g = ctx.createGain(); o.type = type || 'sine';
     o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + decay * 0.6);
-    env(g, t, peak, 0.003, decay); o.connect(g); g.connect(out()); o.start(t); o.stop(t + decay + 0.05);
+    env(g, t, peak, 0.003, decay); o.connect(g); g.connect(to || out()); o.start(t); o.stop(t + decay + 0.05);
     if (slap) noise(t, slap[0], slap[1], slap[2], 'bandpass');
   }
-  function noise(t, freq, peak, decay, type) {
+  function noise(t, freq, peak, decay, type, to) {   // to: where it plays, when a voice says so (default: out())
     var n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); n.buffer = noiseBuf;
     f.type = type || 'highpass'; f.frequency.value = freq; env(g, t, peak, 0.002, decay);
-    n.connect(f); f.connect(g); g.connect(out()); n.start(t, Math.random() * 0.5); n.stop(t + decay + 0.05);
+    n.connect(f); f.connect(g); g.connect(to || out()); n.start(t, Math.random() * 0.5); n.stop(t + decay + 0.05);
   }
   function tone(t, freq, peak, decay, type, partial) {
     var o = ctx.createOscillator(), g = ctx.createGain(); o.type = type || 'sine'; o.frequency.value = freq;
@@ -681,6 +694,127 @@
     var sub = ctx.createOscillator(); sub.frequency.value = freq; sub.connect(sg); sg.connect(g); sub.start(t); sub.stop(end + 0.1);
     lp.connect(w); w.connect(g); g.connect(out()); lfo.start(t); lfo.stop(end + 0.1);
   }
+  // ---- neurofunk voices (2026-12-31): basses that move while they sound, and a hard, dry kit. Each note is one small
+  // chain, and nothing runs between notes. Filters and pitches that move all the time are dear on old laptops and phones,
+  // so each different note is worked out once, away from the music (an OfflineAudioContext: the browser's own thread),
+  // and kept as a short buffer: from then on it costs one buffer source and one gain. A song's notes are asked for as
+  // it starts, a movement ahead (bakeSong); one that is not ready yet plays live, sounding the same.
+  var BAKE = {bytes: 12582912, tail: 0.1, at: 0.002}, baked = {}, bakeOrder = [], bakeBytes = 0, bakeQ = [], baking = false;
+  function bakeKey(id, freq, len) { return id + '|' + Math.round(freq * 16) + '|' + Math.round(len * 2000) + '|' + Math.round(stepDur * 4000) + '|' + ctx.sampleRate; }
+  function bake(id, build, freq, len) {
+    var OAC = window.OfflineAudioContext, key = bakeKey(id, freq, len);
+    if (!OAC || !noiseBuf || baked[key] !== undefined) return key;
+    baked[key] = null; bakeQ.push({key: key, build: build, freq: freq, len: len, step: stepDur}); nextBake(); return key;
+  }
+  function nextBake() {
+    if (baking || !bakeQ.length) return;
+    var j = bakeQ.shift(), off, live = [ctx, stepDur];
+    try {
+      off = new window.OfflineAudioContext(1, Math.ceil((j.len + BAKE.tail) * live[0].sampleRate), live[0].sampleRate);
+      ctx = off; stepDur = j.step;                                            // the voice builds its chain on this one
+      j.build(BAKE.at, j.freq, j.len, off.destination);
+    } catch (e) { off = null; } finally { ctx = live[0]; stepDur = live[1]; }
+    if (!off) { nextBake(); return; }                                         // this note simply stays live
+    baking = true;
+    var done = function (b) {
+      baking = false;
+      if (b) {
+        baked[j.key] = b; bakeOrder.push(j.key); bakeBytes += b.length * 4;
+        while (bakeBytes > BAKE.bytes && bakeOrder.length > 1) { var k = bakeOrder.shift(); bakeBytes -= baked[k].length * 4; delete baked[k]; }
+      }
+      nextBake();
+    };
+    off.startRendering().then(done, function () { done(null); });
+  }
+  // play a voice: its kept buffer, or live (into a gain, so both have the same level) while there is none
+  function playBaked(id, build, t, freq, peak, len) {
+    var b = baked[bake(id, build, freq, len)], g = ctx.createGain(); g.gain.value = peak; g.connect(out());
+    if (!b) { build(t, freq, len, g); return; }
+    var n = ctx.createBufferSource(); n.buffer = b; n.connect(g); n.start(Math.max(0, t - BAKE.at));
+  }
+  /** Ask for every different note the baked voices play in a song (or movement). */
+  function bakeSong(s) {
+    if (!s || !s.parts) return;
+    var keep = stepDur, base = +s.bpm || 100;
+    Object.keys(s.parts).forEach(function (name) {
+      var ins = INSTRUMENTS[name], pat = String(s.parts[name] || ''), key = keyOf(s, name); if (!ins || !ins.bake) return;
+      for (var i = 0; i < pat.length; i++) {
+        var c = pat.charAt(i), bar = Math.floor(i / 16), tb = s.tempo ? +s.tempo[bar] : 0, len; if (!/[1-9xod]/.test(c)) continue;
+        stepDur = len = 60 / (tb >= 40 && tb <= 200 ? tb : base) / 4;
+        for (var k = i + 1; ins.melodic && k < pat.length && pat.charAt(k) === '-'; k++) len += stepDur;
+        ins.bake(ins.melodic ? freqOf(key, +c) * Math.pow(2, (s.shift ? +s.shift[bar] || 0 : 0) / 12) : 0, len);
+      }
+    });
+    stepDur = keep;
+  }
+  // The low end is its own voice (sub): the moving basses are cut below ~140 Hz and never blur it.
+  function heldEnv(g, t, end, peak, att, rel) {
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + att);
+    g.gain.setValueAtTime(peak, Math.max(t + att + 0.001, end - 0.012)); g.gain.exponentialRampToValueAtTime(0.0001, end + rel);
+  }
+  // Sub: a clean sine that lands from a touch above its pitch, driven only enough for a third harmonic. Held.
+  function cleanSub(t, freq, len, to) {
+    var end = t + Math.max(0.06, len * 0.96), o = ctx.createOscillator(), w = shaper(0.8), g = ctx.createGain();
+    o.frequency.setValueAtTime(freq * 1.35, t); o.frequency.exponentialRampToValueAtTime(freq, t + 0.03); heldEnv(g, t, end, 1, 0.006, 0.03);
+    o.connect(w); w.connect(g); g.connect(to); o.start(t); o.stop(end + 0.05);
+  }
+  // Moving Reese: three saws, their phases pushed back and forth by a sine at half their pitch whose depth swells through
+  // the note (phase modulation), driven, then two notches that travel in opposite directions - the hollow, turning
+  // midrange - under a low-pass that opens and shuts once per note. Held; made for long notes.
+  function neuroReese(t, freq, len, to) {
+    var end = t + Math.max(0.1, len), stop = end + 0.1, mid = t + (end - t) * 0.55, w = shaper(9), hp = filt('highpass', 210, 0.6), g = ctx.createGain();
+    var n1 = filt('notch', 320, 1.1), n2 = filt('notch', 1900, 1.1), lp = filt('lowpass', 600, 2.5), m = ctx.createOscillator(), mg = ctx.createGain();
+    n1.frequency.setValueAtTime(260, t); n1.frequency.exponentialRampToValueAtTime(1300, end); n2.frequency.setValueAtTime(2100, t); n2.frequency.exponentialRampToValueAtTime(480, end);
+    lp.frequency.setValueAtTime(700, t); lp.frequency.exponentialRampToValueAtTime(4800, mid); lp.frequency.exponentialRampToValueAtTime(800, end);
+    m.frequency.value = freq / 2; mg.gain.setValueAtTime(freq * 0.05, t); mg.gain.linearRampToValueAtTime(freq * 0.9, mid); mg.gain.linearRampToValueAtTime(freq * 0.1, end);
+    m.connect(mg); m.start(t); m.stop(stop);
+    [0.9915, 1, 1.0095].forEach(function (r) { var o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = freq * r; mg.connect(o.frequency); o.connect(w); o.start(t); o.stop(stop); });
+    heldEnv(g, t, end, 1, 0.012, 0.07); w.connect(hp); hp.connect(n1); n1.connect(n2); n2.connect(lp); lp.connect(g); g.connect(to);
+  }
+  // Growl: the neurofunk talking bass. Two operators (a carrier whose phase a second oscillator shakes) into hard drive,
+  // then two mouth formants. One slow oscillator, timed to the note, opens the mouth and deepens the modulation
+  // together, so the timbre itself moves: 'yow' opens once per note, 'roll' chews on every step, 'tear' uses a clashing
+  // ratio and a rising mouth - scraped metal. Held.
+  var GROWLS = {
+    yow: {ratio: 1, wave: 'sawtooth', index: 3.2, drive: 16, f1: 420, d1: 330, f2: 1250, d2: 1000, turns: 0.5, step: false},
+    roll: {ratio: 0.5, wave: 'square', index: 2.4, drive: 22, f1: 560, d1: 380, f2: 1650, d2: 1050, turns: 1, step: true},
+    tear: {ratio: 1.414, wave: 'sawtooth', index: 5.5, drive: 12, f1: 650, d1: 420, f2: 2100, d2: 1300, turns: 0.75, step: false}
+  };
+  function growl(kind, t, freq, len, to) {
+    var K = GROWLS[kind], end = t + Math.max(0.07, len * 0.94), dur = end - t, stop = end + 0.05;
+    var c = ctx.createOscillator(), m = ctx.createOscillator(), mg = ctx.createGain(), lfo = ctx.createOscillator(), w = shaper(K.drive), hp = filt('highpass', 150, 0.7), lim = shaper(2.5), g = ctx.createGain();
+    c.type = K.wave; c.frequency.setValueAtTime(freq * 1.06, t); c.frequency.exponentialRampToValueAtTime(freq, t + 0.03);
+    m.frequency.value = freq * K.ratio; lfo.frequency.value = K.step ? K.turns / stepDur : K.turns / dur;
+    mg.gain.value = freq * K.index * 0.45; m.connect(mg); mg.connect(c.frequency);
+    var li = ctx.createGain(); li.gain.value = freq * K.index * 0.4; lfo.connect(li); li.connect(mg.gain);
+    c.connect(w); w.connect(hp); heldEnv(g, t, end, 1, 0.005, 0.03);
+    [[K.f1, K.d1, 2.2, 1], [K.f2, K.d2, 2.2, 2.4]].forEach(function (f) {
+      var bp = filt('bandpass', f[0], f[2]), d = ctx.createGain(), bg = ctx.createGain(); d.gain.value = f[1]; bg.gain.value = f[3];
+      lfo.connect(d); d.connect(bp.frequency); hp.connect(bp); bp.connect(bg); bg.connect(lim); });
+    var body = filt('lowpass', 260, 0.6), bd = ctx.createGain(); bd.gain.value = 0.22; hp.connect(body); body.connect(bd); bd.connect(lim);   // chest under the mouth
+    lim.oversample = 'none'; lim.connect(g); g.connect(to);   // levelled last, so a growl is loud without peaks
+    [c, m, lfo].forEach(function (o) { o.start(t); o.stop(stop); });
+  }
+  var growlOf = {yow: growl.bind(null, 'yow'), roll: growl.bind(null, 'roll'), tear: growl.bind(null, 'tear')};
+  // Riser: noise through a band-pass that climbs three octaves while it grows, with a saw climbing under it - the build
+  // before a drop. It stops dead on the note's end. Held.
+  function riser(t, freq, peak, len) {
+    var end = t + Math.max(0.2, len), n = ctx.createBufferSource(), bp = filt('bandpass', 500, 1.6), g = ctx.createGain(), o = ctx.createOscillator(), og = ctx.createGain(), lp = filt('lowpass', 1800, 1);
+    n.buffer = noiseBuf; n.loop = true; bp.frequency.setValueAtTime(500, t); bp.frequency.exponentialRampToValueAtTime(6500, end);
+    o.type = 'sawtooth'; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(freq * 4, end); og.gain.value = 0.22;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak * 0.12, t + (end - t) * 0.25); g.gain.exponentialRampToValueAtTime(peak, end - 0.02); g.gain.linearRampToValueAtTime(0.0001, end);
+    n.connect(bp); bp.connect(g); o.connect(lp); lp.connect(og); og.connect(g); g.connect(out()); n.start(t); n.stop(end + 0.02); o.start(t); o.stop(end + 0.02);
+  }
+  // The kit: a kick that is all punch (a fast fall to 50 Hz, driven, gone before the bass comes back) and a snare tuned
+  // near 200 Hz with a cracking top - both short, so 174 BPM stays clear.
+  function punchKick(t, freq, len, to) {
+    var o = ctx.createOscillator(), g = ctx.createGain(), w = shaper(2.2); o.frequency.setValueAtTime(320, t); o.frequency.exponentialRampToValueAtTime(88, t + 0.022); o.frequency.exponentialRampToValueAtTime(50, t + 0.11);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(1, t + 0.002); g.gain.exponentialRampToValueAtTime(0.55, t + 0.07); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.17);
+    o.connect(w); w.connect(g); g.connect(to); o.start(t); o.stop(t + 0.19); noise(t, 3800, 0.3, 0.007, 'bandpass', to);
+  }
+  function crackSnare(t, freq, len, to) {
+    drum(t, 330, 196, 0.13, 1, 'triangle', null, to); noise(t, 1900, 0.75, 0.15, 'bandpass', to); noise(t, 5200, 0.6, 0.09, 'highpass', to); noise(t + 0.004, 9000, 0.25, 0.02, 'highpass', to);
+  }
   // the jazz and breaks kit
   function ride(t, peak) { noise(t, 6500, peak * 0.35, 0.7); tone(t, 4900, peak * 0.1, 0.25, 'sine', 1.47); }
   function brush(t, peak) { noise(t, 2600, peak, 0.15, 'bandpass'); noise(t + 0.02, 6000, peak * 0.4, 0.12); }
@@ -871,7 +1005,16 @@
     brush: {label: 'Brush snare', play: function (t, v) { brush(t, 0.3 * v); }},
     rim: {label: 'Rim click', play: function (t, v) { rim(t, 0.5 * v); }},
     tamb: {label: 'Tambourine', play: function (t, v) { tamb(t, 0.2 * v); }},
-    break_snare: {label: 'Break snare', play: function (t, v) { breakSnare(t, 0.36 * v); }}
+    break_snare: {label: 'Break snare', play: function (t, v) { breakSnare(t, 0.36 * v); }},
+    // the neurofunk voices (2026-12-31)
+    clean_sub: {label: 'Clean sub', melodic: true, held: true, oct: -2, bake: function (f, len) { bake('sub', cleanSub, f / 4, len); }, play: function (t, v, f, len) { playBaked('sub', cleanSub, t, f / 4, 0.2 * v, len); }},
+    neuro_reese: {label: 'Moving Reese', melodic: true, held: true, oct: -1, bake: function (f, len) { bake('reese', neuroReese, f / 2, len); }, play: function (t, v, f, len) { playBaked('reese', neuroReese, t, f / 2, 0.24 * v, len); }},
+    growl: {label: 'Growl bass', melodic: true, held: true, oct: -1, bake: function (f, len) { bake('yow', growlOf.yow, f / 2, len); }, play: function (t, v, f, len) { playBaked('yow', growlOf.yow, t, f / 2, 0.33 * v, len); }},
+    growl_roll: {label: 'Growl bass (rolling)', melodic: true, held: true, oct: -1, bake: function (f, len) { bake('roll', growlOf.roll, f / 2, len); }, play: function (t, v, f, len) { playBaked('roll', growlOf.roll, t, f / 2, 0.33 * v, len); }},
+    growl_tear: {label: 'Growl bass (tearing)', melodic: true, held: true, oct: -1, bake: function (f, len) { bake('tear', growlOf.tear, f / 2, len); }, play: function (t, v, f, len) { playBaked('tear', growlOf.tear, t, f / 2, 0.36 * v, len); }},
+    riser: {label: 'Riser', melodic: true, held: true, play: function (t, v, f, len) { riser(t, f, 0.12 * v, len); }},
+    punch_kick: {label: 'Punch kick', bake: function () { bake('kick', punchKick, 0, 0.19); }, play: function (t, v) { playBaked('kick', punchKick, t, 0, 0.36 * v, 0.19); }},
+    crack_snare: {label: 'Crack snare', bake: function () { bake('snare', crackSnare, 0, 0.21); }, play: function (t, v) { playBaked('snare', crackSnare, t, 0, 0.42 * v, 0.21); }}
   };
   // Cuica: the friction drum's "whoop", a pitch glide up then down (Lucky Monkey).
   function cuica(t, peak) {
@@ -1225,6 +1368,7 @@
   function prefetchSongSamples(s) {
     if (!s || !s.parts) return; syncSamples(); songSamples(s); if (!ctx) return;
     Object.keys(s.parts).forEach(function (k) { if (/^smp_/.test(k) && INSTRUMENTS[k]) requestSample(INSTRUMENTS[k].sample); });
+    bakeSong(s);
   }
   function stopVoices(at) { voicesNow.slice().forEach(function (vo) { releaseVoice(vo, at); }); }
   // samples saved in this browser (the music page's sample import): listed at once, their bytes read only when played
@@ -1273,7 +1417,7 @@
 
   var Engine = {
     get songs() { return allSongs(); }, builtIn: BUILT_IN, get instruments() { syncSamples(); return INSTRUMENTS; }, scales: SCALES, customKey: SONGS_KEY,
-    songById: songById, noteName: noteName, genres: GENRES, familyOf: familyOf, shortTitle: shortTitle, barsOf: barsOf, keyOf: keyOf, movementsOf: movementsOf, playable: playable, repeatOf: repeatOf,
+    songById: songById, noteName: noteName, genres: GENRES, familyOf: familyOf, shelved: shelved, shortTitle: shortTitle, barsOf: barsOf, keyOf: keyOf, movementsOf: movementsOf, playable: playable, repeatOf: repeatOf,
     get played() { return played; },
     get level() { return intensity; },
     setLevel: function (x) { intensity = Math.max(0, Math.min(1.5, +x || 0)); if (ctx) bedLevel(); },
@@ -1311,7 +1455,7 @@
     loadSample: function (id) { audio(); requestSample(id); }, onSample: function (fn) { sampleFns.push(fn); },
     prefetch: function (s) { songSamples(s); if (!AC) return; audio(); prefetchSongSamples(s); },   // load a song's samples before it plays
     importSample: importSample, checkSample: checkSample, sampleLimits: SAMPLE, localSamples: function () { localReady = null; return loadLocalSamples(); },
-    sampleStats: function () { return {voices: voicesNow.length, cacheBytes: cacheBytes, fetching: fetching, queued: fetchQ.length,
+    sampleStats: function () { return {voices: voicesNow.length, cacheBytes: cacheBytes, fetching: fetching, queued: fetchQ.length, baking: bakeQ.length + (baking ? 1 : 0), baked: bakeOrder.length, bakedBytes: bakeBytes,
       loaded: Object.keys(sbuf).filter(function (id) { return sbuf[id].state === 'ready'; }).length}; }
   };
   window.FridgeMusic = Engine;
@@ -1327,7 +1471,7 @@
   function save() { try { localStorage.setItem(KEY, JSON.stringify({playing: Engine.playing || wanted, muted: state.muted, vol: state.vol, track: state.track})); } catch (e) {} }
   vol = state.vol; muted = state.muted;
 
-  function playerSongs() { return allSongs().filter(function (s) { return s.player !== false; }); }   // player: false = music page only
+  function playerSongs() { return allSongs().filter(function (s) { return s.player !== false && !shelved(s); }); }   // player: false = music page only
   var R = '#fridge-music';
   var css = R + '{all:initial;position:fixed;right:14px;bottom:14px;z-index:2147483000;display:flex;align-items:center;gap:5px;box-sizing:border-box;' +
     'height:40px;padding:4px;border-radius:999px;background:rgba(23,27,34,.86);border:1px solid rgba(255,255,255,.14);box-shadow:0 6px 18px rgba(0,0,0,.35);' +
@@ -1450,6 +1594,15 @@
   try { chan = new BroadcastChannel('fridge-music'); chan.onmessage = function (m) { if (m.data === 'playing' && Engine.playing) { Engine.stop(true); wanted = false; save(); render(); } }; } catch (e) {}
   window.addEventListener('pagehide', function () { if (Engine.playing) { wanted = true; save(); saveResume(); } });
   window.addEventListener('storage', function (e) { if (e.key === SONGS_KEY) fillSongs(); });
+  // a page left open while the season changes: the list follows, and a song that went on the shelf gives way
+  var shelfWas = onShelf();
+  function shelfTurn() {
+    if (onShelf() === shelfWas) return;
+    shelfWas = !shelfWas; var gone = Engine.playing && !!shelved(songById(state.track));
+    fillSongs(); save(); if (gone) start(); else render();
+  }
+  (function nextDay() { window.setTimeout(function () { shelfTurn(); nextDay(); }, 86400000 - (Date.now() - 18000000) % 86400000 + 50); }());
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) shelfTurn(); });
 
   function mount() {
     var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
